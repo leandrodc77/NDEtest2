@@ -1,0 +1,537 @@
+
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prova OSCE — Estação Desidratação e Reidratação</title>
+  <meta name="description" content="Sistema estático para professor avaliar alunos de Medicina (OSCE) com checklist e devolutiva automatizada." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>html, body { height: 100%; }</style>
+</head>
+<body class="min-h-screen bg-gradient-to-b from-white via-blue-50/30 to-white text-gray-900">
+  <div id="root"></div>
+
+  <!-- React + Babel (sem build) -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+
+    /* ---------- UI base ---------- */
+    function Button({ children, onClick, variant="primary", className="", type="button", disabled=false, ...props }) {
+      const base = "inline-flex items-center justify-center rounded-2xl px-4 py-2 text-sm font-medium border transition focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed";
+      const styles = {
+        primary: "bg-blue-600 text-white border-blue-700 enabled:hover:bg-blue-700 focus:ring-blue-600",
+        secondary: "bg-white text-gray-900 border-gray-300 enabled:hover:bg-gray-50 focus:ring-gray-400",
+        ghost: "bg-transparent text-gray-700 border-transparent enabled:hover:bg-gray-100 focus:ring-gray-300",
+      };
+      return (
+        <button type={type} onClick={onClick} disabled={disabled}
+                className={[base, styles[variant] || styles.primary, className].join(" ")} {...props}>
+          {children}
+        </button>
+      );
+    }
+
+    function Card({ children, className = "" }) {
+      return <div className={["rounded-3xl border border-gray-200 bg-white/80 backdrop-blur shadow-sm", className].join(" ")}>{children}</div>;
+    }
+    function CardContent({ children, className = "" }) {
+      return <div className={className}>{children}</div>;
+    }
+    function ProgressBar({ value }) {
+      const clamped = Math.max(0, Math.min(100, value || 0));
+      return (
+        <div className="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+          <div className="h-full bg-blue-600 transition-all" style={{ width: clamped + "%" }} />
+        </div>
+      );
+    }
+    function SummaryStat({ label, value }) {
+      return (
+        <div className="rounded-2xl border border-gray-200 bg-white px-3 py-3">
+          <div className="text-xs uppercase tracking-wide text-gray-500 mb-1">{label}</div>
+          <div className="text-base font-semibold text-gray-900">{value}</div>
+        </div>
+      );
+    }
+
+    /* ---------- Banco de itens da estação ---------- */
+    const CHECKLIST = [
+      {
+        id: "diagnostico",
+        title: "Avaliação diagnóstica",
+        description: "Classifique a gravidade e os critérios utilizados pelo estudante.",
+        items: [
+          {
+            id: "classificacao",
+            title: "Classificação da desidratação",
+            options: [
+              {
+                value: "grave",
+                label: "Reconhece desidratação grave",
+                score: 2,
+                feedback:
+                  "Você classificou a desidratação como grave, reconhecendo sinais críticos como tempo de enchimento capilar prolongado, pulso filiforme e extremidades frias, o que direciona corretamente a conduta inicial.",
+              },
+              {
+                value: "moderada",
+                label: "Classifica como desidratação moderada",
+                score: 1,
+                feedback:
+                  "Você identificou a desidratação como moderada, o que indica boa percepção clínica, mas requer atenção aos sinais que caracterizam gravidade, como tempo de enchimento capilar prolongado, pulso fraco e extremidades frias. Essa diferenciação é essencial para definir corretamente o manejo inicial.",
+              },
+              {
+                value: "leve",
+                label: "Classifica como desidratação leve ou ausente",
+                score: 0,
+                feedback:
+                  "A desidratação foi classificada como leve, desconsiderando sinais de gravidade como tempo de enchimento capilar prolongado, pulso fraco e extremidades frias, o que pode atrasar intervenções críticas.",
+              },
+            ],
+          },
+          {
+            id: "criterios",
+            title: "Critérios diagnósticos citados",
+            options: [
+              {
+                value: "completo",
+                label: "Cita critérios completos para desidratação grave",
+                score: 2,
+                feedback:
+                  "Na avaliação dos critérios diagnósticos, você citou os parâmetros essenciais para desidratação grave, assegurando abordagem abrangente e segura.",
+              },
+              {
+                value: "parcial",
+                label: "Apresenta parcialmente os critérios",
+                score: 1,
+                feedback:
+                  "Na avaliação dos critérios diagnósticos, você citou dois parâmetros principais, o que demonstra conhecimento parcial dos elementos críticos, mas sugere revisar os indicadores completos de desidratação grave para uma abordagem mais abrangente e segura.",
+              },
+              {
+                value: "insuficiente",
+                label: "Critérios insuficientes ou incorretos",
+                score: 0,
+                feedback:
+                  "Os critérios diagnósticos mencionados foram insuficientes, indicando lacunas na identificação dos indicadores de desidratação grave e necessidade de revisão conceitual.",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "conduta",
+        title: "Conduta inicial",
+        description: "Decisões assistenciais imediatas frente ao quadro apresentado.",
+        items: [
+          {
+            id: "internacao",
+            title: "Decisão quanto ao local de cuidado",
+            options: [
+              {
+                value: "internacao",
+                label: "Indica internação para monitorização",
+                score: 2,
+                feedback:
+                  "Em relação à conduta, a decisão por internação foi adequada, refletindo compreensão da importância da monitorização contínua em casos de desidratação significativa.",
+              },
+              {
+                value: "observacao",
+                label: "Opta por observação em unidade de menor complexidade",
+                score: 1,
+                feedback:
+                  "A escolha por observação em unidade de menor complexidade sugere cautela, mas em quadros graves o ideal é indicar internação para monitorização contínua.",
+              },
+              {
+                value: "ambulatorial",
+                label: "Sugere manejo ambulatorial ou domiciliar",
+                score: 0,
+                feedback:
+                  "A opção por manejo ambulatorial não condiz com a gravidade apresentada, expondo o paciente a riscos e demonstrando necessidade de reforçar protocolos de segurança.",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "prescricao",
+        title: "Plano terapêutico",
+        description: "Prescrição de fluidos e solução escolhida para reidratação.",
+        items: [
+          {
+            id: "esquema",
+            title: "Estrutura da prescrição de reidratação",
+            options: [
+              {
+                value: "completa",
+                label: "Detalha fases rápida e de reposição com tempos distintos",
+                score: 2,
+                feedback:
+                  "Na prescrição, você discriminou corretamente as fases de reidratação rápida e de reposição sequencial, com volumes e tempos bem definidos.",
+              },
+              {
+                value: "parcial",
+                label: "Cita 100 mL/kg sem discriminar fases",
+                score: 1,
+                feedback:
+                  "Você demonstrou entendimento da fase de reidratação rápida (100 mL/kg), mas não discriminou as fases de reposição em tempos distintos, o que compromete a precisão do plano terapêutico.",
+              },
+              {
+                value: "inadequada",
+                label: "Não segue o esquema recomendado",
+                score: 0,
+                feedback:
+                  "A prescrição não contemplou o esquema recomendado de reidratação rápida e reposição subsequente, comprometendo a segurança terapêutica.",
+              },
+            ],
+          },
+          {
+            id: "solucao",
+            title: "Solução endovenosa escolhida",
+            options: [
+              {
+                value: "adequada",
+                label: "Seleciona solução alinhada ao protocolo (SF 0,9% ou RL, com justificativa)",
+                score: 2,
+                feedback:
+                  "A solução escolhida foi alinhada ao protocolo institucional, com justificativa clara para a opção entre soro fisiológico 0,9% ou Ringer lactato.",
+              },
+              {
+                value: "inconsistente",
+                label: "Cita SF 0,9% ou RL sem especificar",
+                score: 1,
+                feedback:
+                  "Houve pequena inconsistência na escolha da solução, optando por “soro fisiológico 0,9% ou Ringer lactato” sem especificação única; ajuste conforme o protocolo clínico adotado.",
+              },
+              {
+                value: "inadequada",
+                label: "Escolhe solução não indicada para o quadro",
+                score: 0,
+                feedback:
+                  "A solução indicada não corresponde às recomendações para desidratação grave, sendo necessário revisar os fluidos apropriados.",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "orientacao",
+        title: "Comunicação e orientação familiar",
+        description: "Recomendações sobre dieta e aleitamento.",
+        items: [
+          {
+            id: "dieta",
+            title: "Orientações sobre dieta e aleitamento",
+            options: [
+              {
+                value: "completa",
+                label: "Reforça retomada precoce da alimentação e manutenção do aleitamento",
+                score: 2,
+                feedback:
+                  "Sua orientação quanto à dieta e aleitamento foi firme e completa, reforçando a retomada precoce da alimentação e a manutenção do aleitamento materno conforme preconizado.",
+              },
+              {
+                value: "parcial",
+                label: "Aponta recomendações parcialmente",
+                score: 1,
+                feedback:
+                  "A orientação foi parcialmente adequada, reconhecendo a importância da alimentação precoce e da manutenção do aleitamento, mas ainda sem firmeza nas recomendações.",
+              },
+              {
+                value: "inadequada",
+                label: "Não reforça dieta ou aleitamento",
+                score: 0,
+                feedback:
+                  "As orientações sobre dieta e aleitamento foram inconsistentes, não reforçando a retomada precoce da alimentação nem a continuidade do aleitamento materno.",
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const ALL_ITEMS = CHECKLIST.flatMap((sec) => sec.items);
+
+    /* ---------- Widgets ---------- */
+    function ChecklistOptionButton({ option, selected, onSelect }) {
+      const base = "w-full text-left border rounded-2xl px-4 py-3 text-sm transition shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2";
+      const active = selected
+        ? "border-blue-600 bg-blue-50 text-blue-900 focus:ring-blue-500"
+        : "border-gray-200 bg-white hover:border-blue-400 hover:bg-blue-50/60 focus:ring-blue-400";
+      const TAGS = {
+        2: "bg-emerald-50 text-emerald-700 border border-emerald-200",
+        1: "bg-amber-50 text-amber-700 border border-amber-200",
+        0: "bg-rose-50 text-rose-700 border border-rose-200",
+      };
+      return (
+        <button type="button" className={[base, active].join(" ")} onClick={onSelect}>
+          <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+            <span className="font-medium">{option.label}</span>
+            <span className={["inline-flex items-center rounded-xl px-3 py-1 text-xs font-medium", TAGS[option.score]].join(" ")}>
+              {option.score === 2 ? "Realizado corretamente" : option.score === 1 ? "Parcial" : "Não realizado"}
+            </span>
+          </div>
+        </button>
+      );
+    }
+
+    function ChecklistItem({ item, selectedOption, onSelect }) {
+      return (
+        <div className="space-y-3">
+          <h3 className="text-sm font-semibold text-gray-900">{item.title}</h3>
+          <div className="grid gap-2">
+            {item.options.map((opt) => (
+              <ChecklistOptionButton
+                key={opt.value}
+                option={opt}
+                selected={selectedOption?.value === opt.value}
+                onSelect={() => onSelect(item.id, opt)}
+              />
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function ChecklistSection({ section, responses, onSelect }) {
+      return (
+        <Card className="border-0 shadow">
+          <CardContent className="p-6 md:p-8 space-y-6">
+            <div className="space-y-2">
+              <h2 className="text-lg font-semibold text-gray-900">{section.title}</h2>
+              {section.description && <p className="text-sm text-gray-600">{section.description}</p>}
+            </div>
+            <div className="space-y-6">
+              {section.items.map((item) => (
+                <ChecklistItem key={item.id} item={item} selectedOption={responses[item.id]} onSelect={onSelect} />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
+
+    function CaseImage({ src, onPick }) {
+      return (
+        <Card className="border-0 shadow">
+          <CardContent className="p-6 md:p-8 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Imagem da estação</h2>
+                <p className="text-sm text-gray-600">Carregue a imagem do caso (ex.: fotografia clínica, tabela, fluxograma).</p>
+              </div>
+              <input
+                type="file"
+                accept="image/*"
+                aria-label="Selecionar imagem do caso"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  const reader = new FileReader();
+                  reader.onload = (ev) => onPick(ev.target.result);
+                  reader.readAsDataURL(f);
+                }}
+                className="text-sm"
+              />
+            </div>
+            <div className="aspect-video w-full overflow-hidden rounded-2xl bg-gray-100 border flex items-center justify-center">
+              {src ? (
+                <img src={src} alt="Imagem da estação OSCE selecionada pelo professor" className="w-full h-full object-contain" />
+              ) : (
+                <span className="text-xs text-gray-500">Nenhuma imagem selecionada. Opcional.</span>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
+
+    /* ---------- Devolutiva (em 3 blocos) ---------- */
+    const OVERALL = {
+      high: {
+        label: "Desempenho competente",
+        badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-800",
+        closing: "Condução alinhada às melhores práticas. Mantenha atualização de protocolos e clareza na comunicação.",
+      },
+      medium: {
+        label: "Parcialmente competente",
+        badgeClass: "border-amber-200 bg-amber-50 text-amber-800",
+        closing: "Revise critérios de gravidade e etapas de reposição hídrica; pratique a explicação das condutas.",
+      },
+      low: {
+        label: "Necessita desenvolvimento",
+        badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
+        closing: "Priorize revisão de critérios de gravidade, esquema de reidratação e orientações à família, com supervisão próxima.",
+      },
+    };
+
+    function buildFeedback(responses) {
+      const entries = ALL_ITEMS.map((it) => ({ it, sel: responses[it.id] })).filter((e) => e.sel);
+      const strengths = entries.filter((e) => e.sel.score === 2).map((e) => "• " + e.sel.feedback);
+      const inProgress = entries.filter((e) => e.sel.score === 1).map((e) => "• " + e.sel.feedback);
+      const improvements = entries.filter((e) => e.sel.score === 0).map((e) => "• " + e.sel.feedback);
+
+      const total = ALL_ITEMS.length;
+      const sum = entries.reduce((acc, e) => acc + (e.sel.score || 0), 0);
+      const ratio = total ? sum / (total * 2) : 0;
+      const level = ratio >= 0.75 ? OVERALL.high : ratio >= 0.45 ? OVERALL.medium : OVERALL.low;
+
+      const intro =
+        "Durante esta estação prática, observou-se seu raciocínio clínico e a sua conduta frente a um quadro de desidratação. Abaixo, seguem pontos fortes, aspectos em consolidação e oportunidades de aprimoramento, com base nos critérios do checklist.";
+
+      const parts = [
+        intro,
+        strengths.length ? "🟢 Pontos fortes\n" + strengths.join("\n") : "",
+        inProgress.length ? "🟡 Aspectos em consolidação\n" + inProgress.join("\n") : "",
+        improvements.length ? "🔴 Oportunidades de aprimoramento\n" + improvements.join("\n") : "",
+        level.closing,
+        "Estrutura da devolutiva baseada em três blocos (pontos fortes, consolidação, melhorias).",
+      ].filter(Boolean);
+
+      return { text: parts.join("\n\n"), ratio, level };
+    }
+
+    /* ---------- App ---------- */
+    function App() {
+      const [responses, setResponses] = useState({});
+      const [caseImage, setCaseImage] = useState(null);
+      const [showFeedback, setShowFeedback] = useState(false);
+      const [copyMsg, setCopyMsg] = useState("");
+
+      const totalItems = ALL_ITEMS.length;
+      const answeredCount = Object.keys(responses).length;
+      const answeredScore = useMemo(
+        () => Object.values(responses).reduce((s, opt) => s + (opt?.score || 0), 0),
+        [responses]
+      );
+      const completion = totalItems ? answeredCount / totalItems : 0;
+      const { text: feedbackText, ratio, level } = useMemo(() => buildFeedback(responses), [responses]);
+      const canGenerate = answeredCount === totalItems;
+
+      const handleSelect = (itemId, option) => {
+        setResponses((prev) => ({ ...prev, [itemId]: option }));
+        setShowFeedback(false);
+      };
+      const handleGenerate = () => { if (canGenerate) setShowFeedback(true); };
+      const handleReset = () => { setResponses({}); setShowFeedback(false); setCopyMsg(""); };
+      const handleCopy = async () => {
+        if (!feedbackText) return;
+        try { await navigator.clipboard.writeText(feedbackText); setCopyMsg("Texto copiado."); }
+        catch { setCopyMsg("Não foi possível copiar automaticamente."); }
+        setTimeout(() => setCopyMsg(""), 2500);
+      };
+
+      return (
+        <div className="min-h-screen p-4 md:p-8">
+          <div className="max-w-6xl mx-auto space-y-6">
+            <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+              <div className="space-y-1">
+                <h1 className="text-2xl md:text-3xl font-bold text-gray-900">Prova OSCE — Estação Desidratação e Reidratação</h1>
+                <p className="text-sm text-gray-600 max-w-3xl">
+                  Use o checklist para registrar o desempenho do estudante. Ao final, gere uma devolutiva padronizada conforme o protocolo da estação.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-sm text-gray-500">
+                <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-blue-100 text-blue-700 font-semibold">OSCE</span>
+                <div>
+                  <p className="font-medium text-gray-700">Estação avaliativa</p>
+                  <p>Desidratação grave e plano de reidratação</p>
+                </div>
+              </div>
+            </header>
+
+            <div className="grid gap-6 lg:grid-cols-[2fr,1fr]">
+              <div className="space-y-6">
+                <CaseImage src={caseImage} onPick={setCaseImage} />
+                {CHECKLIST.map((section) => (
+                  <ChecklistSection key={section.id} section={section} responses={responses} onSelect={handleSelect} />
+                ))}
+              </div>
+
+              <div className="space-y-6">
+                <Card className="border-0 shadow">
+                  <CardContent className="p-6 md:p-8 space-y-5">
+                    <div>
+                      <h2 className="text-lg font-semibold text-gray-900">Resumo da avaliação</h2>
+                      <p className="text-sm text-gray-600">Acompanhe o preenchimento dos critérios da estação.</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <SummaryStat label="Critérios respondidos" value={`${answeredCount}/${totalItems}`} />
+                      <SummaryStat label="Conclusão" value={`${Math.round(completion * 100)}%`} />
+                      <SummaryStat label="Pontuação acumulada" value={answeredScore} />
+                      <SummaryStat label="Percentual final" value={answeredCount ? `${Math.round(ratio * 100)}%` : "—"} />
+                    </div>
+                    {answeredCount > 0 && (
+                      <div className={["rounded-2xl px-3 py-3", level.badgeClass].join(" ")}>
+                        <div className="text-xs uppercase tracking-wide">Classificação</div>
+                        <div className="text-base font-semibold">{level.label}</div>
+                      </div>
+                    )}
+                    <ProgressBar value={completion * 100} />
+                  </CardContent>
+                </Card>
+
+                <Card className="border-0 shadow">
+                  <CardContent className="p-6 md:p-8 space-y-4">
+                    <h2 className="text-lg font-semibold text-gray-900">Ações rápidas</h2>
+                    <div className="flex flex-col gap-2">
+                      <Button onClick={handleGenerate} disabled={!canGenerate}>Gerar devolutiva</Button>
+                      <Button variant="secondary" onClick={handleReset} disabled={answeredCount === 0}>Limpar seleção</Button>
+                      <Button variant="secondary" onClick={() => window.print()}>Imprimir</Button>
+                    </div>
+                    {!canGenerate && (
+                      <p className="text-xs text-gray-500">Responda todos os {totalItems} critérios para liberar a devolutiva automática.</p>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="border-0 shadow">
+                  <CardContent className="p-6 md:p-8 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-lg font-semibold text-gray-900">Devolutiva automatizada — Prova OSCE</h2>
+                        <p className="text-sm text-gray-600">Texto gerado a partir das escolhas do checklist.</p>
+                      </div>
+                      <Button variant="secondary" onClick={handleCopy} disabled={!feedbackText}>Copiar texto</Button>
+                    </div>
+                    <div className="rounded-2xl border border-gray-200 bg-gray-50 p-4 text-sm leading-relaxed text-gray-800 whitespace-pre-line min-h-[220px]">
+                      {showFeedback ? feedbackText : "Selecione uma opção para cada critério e clique em “Gerar devolutiva”."}
+                    </div>
+                    {copyMsg && <p className="text-xs text-gray-500">{copyMsg}</p>}
+                  </CardContent>
+                </Card>
+
+                <Card className="border-0 shadow">
+                  <CardContent className="p-6 md:p-8">
+                    <h2 className="text-lg font-semibold text-gray-900 mb-2">Referências (ABNT)</h2>
+                    <ol className="list-decimal pl-5 space-y-2 text-sm text-gray-700">
+                      <li>
+                        BRASIL. Ministério da Educação. Conselho Nacional de Educação. Câmara de Educação Superior.
+                        <strong> Resolução CNE/CES nº 3, de 20 de junho de 2014</strong>. Institui Diretrizes Curriculares Nacionais do Curso de Graduação em Medicina.
+                        <em> Diário Oficial da União</em>, Brasília, 23 jun. 2014. Seção 1, p. 8–11.
+                      </li>
+                      <li>
+                        PROPOSTA de Desenvolvimento — Sistema de Devolutiva Formativa Automatizada com IA. Documento interno do curso. Sem DOI/URL.
+                        [Base conceitual do texto de devolutiva automatizada].
+                      </li>
+                    </ol>
+                  </CardContent>
+                </Card>
+
+                <footer className="text-xs text-gray-600">
+                  Protótipo para uso acadêmico. Ajuste aos protocolos institucionais vigentes ao publicar.
+                </footer>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
